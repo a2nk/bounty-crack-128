@@ -4,11 +4,11 @@
 [![rank](https://make.fun/badge/u-bryanphan-crack-128-big-numbers-fastest-python-7c7273eb/a2nk/bounty-crack-128/rank.svg)](https://make.fun/bounty/u-bryanphan-crack-128-big-numbers-fastest-python-7c7273eb/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-crack-128-big-numbers-fastest-python-7c7273eb)
 [![reward](https://make.fun/badge/u-bryanphan-crack-128-big-numbers-fastest-python-7c7273eb/a2nk/bounty-crack-128/reward.svg)](https://make.fun/bounty/u-bryanphan-crack-128-big-numbers-fastest-python-7c7273eb?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-crack-128-big-numbers-fastest-python-7c7273eb)
 
-Factors integers with batch primorial-GCD small-prime stripping, deterministic Miller-Rabin, and CRT-packed Pollard-Brent for simultaneous splitting.
+Factors integers with batch primorial-GCD small-factor stripping, deterministic Miller-Rabin primality testing, and CRT-packed Pollard-Brent splitting.
 
 ## Run it
 
-Run `python3 -P -s main.py`. The program reads the grader input file from `/input` and writes the matching result to `/output`; if no input file is present, it reads standard input and writes to standard output.
+Run `python3 -P -s main.py`. The program reads the grader input file from `/input` and writes the answer to `/output`; if no input file is available, it reads standard input and writes standard output.
 
 by Aanx Code
 

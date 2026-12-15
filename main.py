@@ -3,33 +3,32 @@ import sys
 from math import gcd, isqrt, prod
 
 
-def make_primes(limit):
+def small_primes(limit=1000):
     sieve = bytearray(b"\x01") * (limit + 1)
     sieve[0:2] = b"\x00\x00"
-    for p in range(2, isqrt(limit) + 1):
-        if sieve[p]:
-            start = p * p
-            sieve[start : limit + 1 : p] = b"\x00" * (((limit - start) // p) + 1)
-    return [p for p in range(2, limit + 1) if sieve[p]]
+    for i in range(2, isqrt(limit) + 1):
+        if sieve[i]:
+            start = i * i
+            sieve[start::i] = b"\x00" * (((limit - start) // i) + 1)
+    return [i for i in range(2, limit + 1) if sieve[i]]
 
 
-PRIMES = make_primes(1000)
+PRIMES = small_primes()
 PRIMORIAL = prod(PRIMES)
-MR_BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
 
 
 def is_prime(n):
     if n < 2:
         return False
-    if n == 2 or n == 3:
-        return True
-    if n & 1 == 0:
-        return False
+    if n % 2 == 0:
+        return n == 2
+    if n % 3 == 0:
+        return n == 3
 
     d = n - 1
     s = (d & -d).bit_length() - 1
     d >>= s
-    for a in MR_BASES:
+    for a in (2, 325, 9375, 28178, 450775, 9780504, 1795265022):
         a %= n
         if a == 0:
             continue
@@ -45,178 +44,186 @@ def is_prime(n):
     return True
 
 
-def brent_factor(n):
+def solo_brent(n, c, y, gcd_fn=gcd):
+    """Return a proper factor, using deterministic Brent restarts if needed."""
     attempt = 0
     while True:
-        c = 7 + 4 * attempt
-        y = 3 + 2 * attempt
-        attempt += 1
-        g = 1
+        cc = c + 4 * attempt
+        yy = y + 2 * attempt
         r = 1
-        q = 1
-        while g == 1 and r <= 1 << 21:
-            x = y
+        while r <= 1 << 21:
+            x = yy
             for _ in range(r):
-                y = (y * y + c) % n
+                yy = (yy * yy + cc) % n
             k = 0
-            while k < r and g == 1:
-                ys = y
-                span = min(64, r - k)
-                for _ in range(span):
-                    y = (y * y + c) % n
-                    q = q * (x - y) % n
-                g = gcd(q, n)
-                k += span
+            while k < r:
+                saved = yy
+                q = 1
+                count = min(64, r - k)
+                for _ in range(count):
+                    yy = (yy * yy + cc) % n
+                    q = q * (x - yy) % n
+                g = gcd_fn(q, n)
+                if g == 1:
+                    k += count
+                    continue
+                if g == n:
+                    while True:
+                        saved = (saved * saved + cc) % n
+                        g = gcd_fn(x - saved, n)
+                        if g > 1:
+                            break
+                if 1 < g < n:
+                    return g
+                break
             r <<= 1
-        if g == n:
-            while True:
-                ys = (ys * ys + c) % n
-                g = gcd(x - ys, n)
-                if g > 1:
-                    break
-        if 1 < g < n:
-            return g
+        attempt += 1
+        if attempt == 32:
+            # Exact, albeit slow, final fallback makes the factor search total.
+            if n % 2 == 0:
+                return 2
+            candidate = 3
+            bound = isqrt(n)
+            while candidate <= bound:
+                if n % candidate == 0:
+                    return candidate
+                candidate += 2
+            return n
 
 
-def packed_factors(items):
-    """Split simultaneous CRT lanes while sharing each polynomial evaluation."""
-    gcd_local = gcd
-    pending = items[:]
-    split_results = []
+def packed_brent(items):
+    """Split composite lanes sharing one polynomial modulo their product."""
+    pending = list(items)
+    splits = []
     while pending:
-        pending.sort(key=lambda item: item[0].bit_length())
-        lanes = pending[:6]
-        pending = pending[6:]
-        moduli = [n for n, _ in lanes]
-        modulus = prod(moduli)
+        lanes = pending
+        pending = []
+        modulus = prod(n for _, n in lanes)
         y = 2
         c = 1
-        q = 1
         r = 1
-        while lanes:
-            if r > 1 << 21:
-                for n, index in lanes:
-                    factor = brent_factor(n)
-                    split_results.append((factor, index))
-                    split_results.append((n // factor, index))
-                break
-
+        while lanes and r <= 1 << 21:
             x = y
             for _ in range(r):
                 y = (y * y + c) % modulus
-            done = 0
-            while done < r and lanes:
-                span = min(64, r - done)
-                for _ in range(span):
+            k = 0
+            q = 1
+            while k < r and lanes:
+                count = min(64, r - k)
+                for _ in range(count):
                     y = (y * y + c) % modulus
                     q = q * (x - y) % modulus
-                done += span
-                factor_product = gcd_local(q, modulus)
-                if factor_product == 1:
+                g = gcd(q, modulus)
+                k += count
+                if g == 1:
                     continue
 
                 remaining = []
-                new_moduli = []
-                for n, index in lanes:
-                    d = gcd_local(factor_product, n)
+                for idx, n in lanes:
+                    d = gcd(g, n)
                     if d == 1:
-                        remaining.append((n, index))
-                        new_moduli.append(n)
+                        remaining.append((idx, n))
                     elif d == n:
-                        factor = brent_factor(n)
-                        split_results.append((factor, index))
-                        split_results.append((n // factor, index))
+                        factor = solo_brent(n, 7, 3)
+                        splits.append((idx, n, factor))
                     else:
-                        split_results.append((d, index))
-                        split_results.append((n // d, index))
-
+                        splits.append((idx, n, d))
                 lanes = remaining
                 if lanes:
-                    modulus = prod(new_moduli)
+                    modulus = prod(n for _, n in lanes)
                     y %= modulus
                     x %= modulus
-                    q %= modulus
+                    q = 1
+            r <<= 1
 
-            if lanes:
-                r <<= 1
-    return split_results
+        for idx, n in lanes:
+            factor = solo_brent(n, 7, 3)
+            splits.append((idx, n, factor))
+    return splits
 
 
 def factor_values(values):
-    unique = list(dict.fromkeys(values))
+    unique = []
+    value_index = {}
+    indices = []
+    for value in values:
+        idx = value_index.get(value)
+        if idx is None:
+            idx = len(unique)
+            value_index[value] = idx
+            unique.append(value)
+        indices.append(idx)
+
+    # One primorial remainder exposes small factors for every distinct input.
+    remainder = PRIMORIAL % prod(unique)
     factors = [[] for _ in unique]
-    if not unique:
-        return []
-
-    product_all = prod(unique)
-    residue = PRIMORIAL % product_all
-    pending = []
-    for index, value in enumerate(unique):
-        remainder = value
-        common = gcd(value, residue % value)
-        if common > 1:
-            g = common
-            small_factors = []
+    classification = []
+    for idx, value in enumerate(unique):
+        g = gcd(value, remainder % value)
+        remaining = value
+        if g > 1:
+            small_left = g
             for p in PRIMES:
-                if p * p > g:
+                if p * p > small_left:
                     break
-                if g % p == 0:
-                    small_factors.append(p)
-                    while g % p == 0:
-                        g //= p
-            if g > 1:
-                small_factors.append(g)
-            for p in small_factors:
-                while remainder % p == 0:
-                    factors[index].append(p)
-                    remainder //= p
-        if remainder > 1:
-            pending.append((remainder, index))
+                if small_left % p == 0:
+                    while small_left % p == 0:
+                        small_left //= p
+                    while remaining % p == 0:
+                        remaining //= p
+                        factors[idx].append(p)
+            if small_left > 1:
+                while remaining % small_left == 0:
+                    remaining //= small_left
+                    factors[idx].append(small_left)
+        if remaining > 1:
+            classification.append((idx, remaining))
 
-    while pending:
-        work = pending
-        pending = []
-        composites = []
-        while work:
-            n, index = work.pop()
+    primes_found = [[] for _ in unique]
+    hard = []
+    while classification or hard:
+        while classification:
+            idx, n = classification.pop()
             if n == 1:
                 continue
             root = isqrt(n)
             if root * root == n:
-                work.append((root, index))
-                work.append((root, index))
+                classification.append((idx, root))
+                classification.append((idx, root))
                 continue
-            if n > 10**6:
-                cube_root = round(n ** (1 / 3))
-                for candidate in range(max(2, cube_root - 2), cube_root + 3):
+            if n > 1_000_000:
+                cube = round(n ** (1 / 3))
+                is_cube = False
+                for candidate in range(max(2, cube - 2), cube + 3):
                     if candidate * candidate * candidate == n:
-                        work.extend(((candidate, index),) * 3)
+                        classification.extend(((idx, candidate),) * 3)
+                        is_cube = True
                         break
-                else:
-                    if is_prime(n):
-                        factors[index].append(n)
-                    else:
-                        composites.append((n, index))
+                if is_cube:
                     continue
-                continue
             if is_prime(n):
-                factors[index].append(n)
+                primes_found[idx].append(n)
             else:
-                composites.append((n, index))
-        if composites:
-            pending = packed_factors(composites)
+                hard.append((idx, n))
 
-    for factor_list in factors:
-        factor_list.sort()
-    return factors
+        if not hard:
+            break
+        hard.sort(key=lambda item: item[1].bit_length())
+        next_classification = []
+        for start in range(0, len(hard), 6):
+            pack = hard[start:start + 6]
+            for idx, n, factor in packed_brent(pack):
+                next_classification.append((idx, factor))
+                next_classification.append((idx, n // factor))
+        classification = next_classification
+        hard = []
 
-
-def run(data):
-    values = list(map(int, data.split()))
-    count = values[0]
-    numbers = values[1 : count + 1]
-    factorizations = factor_values(numbers)
-    return "\n".join(" ".join(map(str, row)) for row in factorizations) + "\n"
+    result = []
+    for idx in range(len(unique)):
+        factors[idx].extend(primes_found[idx])
+        factors[idx].sort()
+        result.append(" ".join(map(str, factors[idx])))
+    return [result[idx] for idx in indices]
 
 
 def main():
@@ -230,16 +237,21 @@ def main():
     except OSError:
         pass
 
-    if input_path is None:
-        sys.stdout.write(run(sys.stdin.buffer.read()))
-        return
-
-    with open(input_path, "rb") as source:
-        output = run(source.read())
-    os.makedirs("/output", exist_ok=True)
-    output_path = os.path.join("/output", os.path.splitext(os.path.basename(input_path))[0] + ".out")
-    with open(output_path, "wb") as target:
-        target.write(output.encode())
+    if input_path is not None:
+        with open(input_path, "rb") as source:
+            data = source.read()
+        tokens = list(map(int, data.split()))
+        answers = factor_values(tokens[1:tokens[0] + 1])
+        os.makedirs("/output", exist_ok=True)
+        output_path = os.path.join("/output", os.path.splitext(os.path.basename(input_path))[0] + ".out")
+        with open(output_path, "w", encoding="ascii") as destination:
+            destination.write("\n".join(answers) + "\n")
+    else:
+        tokens = list(map(int, sys.stdin.buffer.read().split()))
+        if not tokens:
+            return
+        answers = factor_values(tokens[1:tokens[0] + 1])
+        sys.stdout.write("\n".join(answers) + "\n")
 
 
 if __name__ == "__main__":
